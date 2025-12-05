@@ -112,11 +112,59 @@
             </div>
 
             <div class="control-buttons">
-              <button id="seekBackButton" class="ghost-button" disabled>5-</button>
-              <button id="nextSegmentButton" class="ghost-button" disabled>Weiter</button>
-              <button id="playPauseButton" class="primary">Play</button>
-              <button id="stopButton" class="ghost-button" disabled>Stop</button>
-              <button id="seekForwardButton" class="ghost-button" disabled>5+</button>
+              <button
+                id="seekBackButton"
+                class="ghost-button control-button"
+                aria-label="5 Sekunden zurück"
+                disabled
+              >
+                <span class="circle-arrow" data-direction="back">
+                  <span class="circle-arrow-value">-5</span>
+                </span>
+              </button>
+              <button
+                id="previousSegmentButton"
+                class="ghost-button control-button"
+                aria-label="Zum vorherigen Titel"
+                disabled
+              >
+                <span class="media-icon media-icon-prev" aria-hidden="true"></span>
+              </button>
+              <button
+                id="playPauseButton"
+                class="primary control-button"
+                aria-label="Play"
+                data-state="play"
+              >
+                <span class="media-icon media-icon-playpause" aria-hidden="true">
+                  <span class="icon-play"></span>
+                  <span class="icon-pause">
+                    <span></span>
+                    <span></span>
+                  </span>
+                </span>
+              </button>
+              <button id="stopButton" class="ghost-button control-button" aria-label="Stopp" disabled>
+                <span class="media-icon media-icon-stop" aria-hidden="true"></span>
+              </button>
+              <button
+                id="nextSegmentButton"
+                class="ghost-button control-button"
+                aria-label="Zum nächsten Titel"
+                disabled
+              >
+                <span class="media-icon media-icon-next" aria-hidden="true"></span>
+              </button>
+              <button
+                id="seekForwardButton"
+                class="ghost-button control-button"
+                aria-label="5 Sekunden vorspulen"
+                disabled
+              >
+                <span class="circle-arrow" data-direction="forward">
+                  <span class="circle-arrow-value">+5</span>
+                </span>
+              </button>
             </div>
             <div class="status" id="statusContainer">
               <div id="nowPlaying">Bereit.</div>
@@ -125,6 +173,10 @@
           </div>
         </section>
       </main>
+
+      <footer class="app-footer">
+        <span class="app-footer-version">Version <span id="appVersionLabel"></span></span>
+      </footer>
     </div>
 
     <script type="module" src="scripts/app.js"></script>

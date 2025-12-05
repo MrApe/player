@@ -263,27 +263,44 @@ export class PlaybackController {
     this.finishSegment("skip");
   }
 
+  previousSegment() {
+    if (!this.isPlaying || !this.currentSegment) {
+      return;
+    }
+    this.shouldStartPaused = this.isPaused;
+    this.finishSegment("previous");
+  }
+
   async playContinuous(tracks, settings) {
-    for (const track of tracks) {
+    for (let index = 0; index < tracks.length; ) {
       if (this.stopRequested) {
         break;
       }
-      await this.playTrackSegment(track, {
+      const track = tracks[index];
+      const reason = await this.playTrackSegment(track, {
         start: 0,
         end: track.duration ?? 0,
         note: "Durchgehende Wiedergabe",
       });
+      if (this.stopRequested) {
+        break;
+      }
+      if (reason === "previous") {
+        index = Math.max(0, index - 1);
+        continue;
+      }
+      index += 1;
     }
   }
 
   async playWithGap(tracks, settings) {
     const pauseDuration = Math.max(0, settings.pauseSeconds ?? 0);
-    for (let index = 0; index < tracks.length; index += 1) {
+    for (let index = 0; index < tracks.length; ) {
       if (this.stopRequested) {
         break;
       }
       const track = tracks[index];
-      await this.playTrackSegment(track, {
+      const reason = await this.playTrackSegment(track, {
         start: 0,
         end: track.duration ?? 0,
         note: pauseDuration > 0 ? `Pause ${pauseDuration}s danach` : "Spielt",
@@ -291,10 +308,22 @@ export class PlaybackController {
       if (this.stopRequested) {
         break;
       }
-      if (pauseDuration > 0 && index < tracks.length - 1) {
-        await this.playGap(pauseDuration, `Pause ${pauseDuration}s`);
+      if (reason === "previous") {
+        index = Math.max(0, index - 1);
+        continue;
+      }
+      index += 1;
+      if (
+        pauseDuration > 0 &&
+        index < tracks.length &&
+        !this.stopRequested
+      ) {
+        const gapReason = await this.playGap(pauseDuration, `Pause ${pauseDuration}s`);
         if (this.stopRequested) {
           break;
+        }
+        if (gapReason === "previous") {
+          index = Math.max(0, index - 1);
         }
       }
     }
@@ -317,13 +346,16 @@ export class PlaybackController {
       throw new Error("Keine Spieldauer ermittelbar.");
     }
     while (!this.stopRequested) {
-      await this.playTrackSegment(track, {
+      const reason = await this.playTrackSegment(track, {
         start: 0,
         end: duration,
         note: "Wiederholt bis zum Stop.",
       });
       if (this.stopRequested) {
         break;
+      }
+      if (reason === "previous") {
+        continue;
       }
     }
   }
@@ -347,19 +379,29 @@ export class PlaybackController {
     }
     const halfway = duration / 2;
     const firstEnd = Math.min(duration, halfway + bufferSeconds);
-    await this.playTrackSegment(track, {
-      start: 0,
-      end: firstEnd,
-      note: `Bis Hälfte + ${bufferSeconds}s`,
-    });
-    if (this.stopRequested) {
-      return;
+    const segments = [
+      {
+        start: 0,
+        end: firstEnd,
+        note: `Bis Hälfte + ${bufferSeconds}s`,
+      },
+      {
+        start: 0,
+        end: duration,
+        note: "Gesamter Titel",
+      },
+    ];
+    for (let index = 0; index < segments.length; ) {
+      const reason = await this.playTrackSegment(track, segments[index]);
+      if (this.stopRequested) {
+        return;
+      }
+      if (reason === "previous") {
+        index = Math.max(0, index - 1);
+        continue;
+      }
+      index += 1;
     }
-    await this.playTrackSegment(track, {
-      start: 0,
-      end: duration,
-      note: "Gesamter Titel",
-    });
   }
 
   async playChunks(tracks, settings) {
@@ -368,12 +410,10 @@ export class PlaybackController {
     const leadBuffer = Math.max(0, settings.chunkLeadBuffer ?? 5);
     const tailBuffer = Math.max(0, settings.chunkTailBuffer ?? 5);
 
+    const segments = [];
     for (let chunkIndex = 0; chunkIndex < chunkCount; chunkIndex += 1) {
       for (let repeatIndex = 0; repeatIndex < repeatCount; repeatIndex += 1) {
         for (let trackIndex = 0; trackIndex < tracks.length; trackIndex += 1) {
-          if (this.stopRequested) {
-            return;
-          }
           const track = tracks[trackIndex];
           const duration = track.duration ?? 0;
           if (!duration) {
@@ -387,21 +427,36 @@ export class PlaybackController {
           const start = clamp(chunkStart - leadBuffer, 0, duration);
           const end = clamp(chunkEnd + tailBuffer, 0, duration);
 
-          await this.playTrackSegment(track, {
-            start,
-            end,
-            note: `Stück ${chunkIndex + 1}/${chunkCount} · Wdh. ${repeatIndex + 1}/${repeatCount}`,
-            chunkIndex: chunkIndex + 1,
-            chunkTotal: chunkCount,
-            repeatIndex: repeatIndex + 1,
-            repeatTotal: repeatCount,
+          segments.push({
+            track,
+            metadata: {
+              start,
+              end,
+              note: `Stück ${chunkIndex + 1}/${chunkCount} · Wdh. ${repeatIndex + 1}/${repeatCount}`,
+              chunkIndex: chunkIndex + 1,
+              chunkTotal: chunkCount,
+              repeatIndex: repeatIndex + 1,
+              repeatTotal: repeatCount,
+            },
           });
-
-          if (this.stopRequested) {
-            return;
-          }
         }
       }
+    }
+
+    for (let index = 0; index < segments.length; ) {
+      if (this.stopRequested) {
+        return;
+      }
+      const { track, metadata } = segments[index];
+      const reason = await this.playTrackSegment(track, metadata);
+      if (this.stopRequested) {
+        return;
+      }
+      if (reason === "previous") {
+        index = Math.max(0, index - 1);
+        continue;
+      }
+      index += 1;
     }
   }
 
@@ -458,9 +513,10 @@ export class PlaybackController {
       this.audio.pause();
     }
 
-    await new Promise((resolve) => {
+    const reason = await new Promise((resolve) => {
       this.segmentResolve = resolve;
     });
+    return reason;
   }
 
   async playGap(seconds, note) {
@@ -477,13 +533,14 @@ export class PlaybackController {
       mode: this.mode,
       note,
     });
-    await new Promise((resolve) => {
+    const reason = await new Promise((resolve) => {
       this.segmentResolve = resolve;
       this.gapTimeout = setTimeout(() => {
         this.gapTimeout = null;
         this.finishSegment("complete");
       }, seconds * 1000);
     });
+    return reason;
   }
 
   waitForMetadata() {

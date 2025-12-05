@@ -1,4 +1,7 @@
-const CACHE_NAME = "aerobic-player-v1";
+import { APP_VERSION } from "./scripts/version.js";
+
+const CACHE_VERSION = APP_VERSION;
+const CACHE_NAME = `aerobic-player-${CACHE_VERSION}`;
 const ASSETS = [
   "/",
   "/index.html",
@@ -8,6 +11,7 @@ const ASSETS = [
   "/scripts/app.js",
   "/scripts/player.js",
   "/scripts/storage.js",
+  "/scripts/version.js",
   "/icons/icon-192.png",
   "/icons/icon-512.png",
 ];
@@ -41,22 +45,34 @@ self.addEventListener("fetch", (event) => {
   }
 
   event.respondWith(
-    caches.match(request).then((cachedResponse) => {
-      if (cachedResponse) {
-        return cachedResponse;
-      }
-      return fetch(request)
-        .then((response) => {
-          if (!response || response.status !== 200 || response.type !== "basic") {
-            return response;
-          }
-          const responseClone = response.clone();
+    fetch(request)
+      .then((response) => {
+        const responseClone = response.clone();
+        if (shouldCache(request, response)) {
           caches.open(CACHE_NAME).then((cache) => {
             cache.put(request, responseClone);
           });
-          return response;
+        }
+        return response;
+      })
+      .catch(() =>
+        caches.match(request).then((cachedResponse) => {
+          if (cachedResponse) {
+            return cachedResponse;
+          }
+          if (request.mode === "navigate") {
+            return caches.match("/index.html");
+          }
+          return Response.error();
         })
-        .catch(() => caches.match("/index.html"));
-    })
+      )
   );
 });
+
+function shouldCache(request, response) {
+  const sameOrigin = request.url.startsWith(self.location.origin);
+  if (!sameOrigin) {
+    return false;
+  }
+  return response && response.status === 200 && response.type === "basic";
+}

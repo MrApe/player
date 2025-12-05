@@ -7,6 +7,16 @@ import {
   loadSettings,
 } from "./storage.js";
 import { Track, PlaybackController } from "./player.js";
+import { APP_VERSION } from "./version.js";
+
+const isIOS = (() => {
+  const userAgent = navigator.userAgent || "";
+  const platform = navigator.platform || "";
+  const macTouch = platform === "MacIntel" && navigator.maxTouchPoints > 1;
+  return /iPad|iPhone|iPod/.test(userAgent) || macTouch;
+})();
+
+const audioExtensions = new Set(["mp3", "m4a", "aac", "wav", "ogg", "flac", "aif", "aiff", "caf"]);
 
 const defaultSettings = {
   mode: "continuous",
@@ -41,6 +51,7 @@ const elements = {
   chunkTailBuffer: document.getElementById("chunkTailBuffer"),
   playPauseButton: document.getElementById("playPauseButton"),
   seekBackButton: document.getElementById("seekBackButton"),
+  previousSegmentButton: document.getElementById("previousSegmentButton"),
   seekForwardButton: document.getElementById("seekForwardButton"),
   nextSegmentButton: document.getElementById("nextSegmentButton"),
   stopButton: document.getElementById("stopButton"),
@@ -52,7 +63,12 @@ const elements = {
   progressEndLabel: document.getElementById("progressEndLabel"),
   nowPlaying: document.getElementById("nowPlaying"),
   chunkStatus: document.getElementById("chunkStatus"),
+  versionLabel: document.getElementById("appVersionLabel"),
 };
+
+if (isIOS && elements.fileInput) {
+  elements.fileInput.removeAttribute("accept");
+}
 
 const player = new PlaybackController();
 player.setStatusCallback((status) => {
@@ -72,6 +88,7 @@ async function init() {
   updateButtons();
   resetProgress();
   updateStatus({ kind: "message", note: "Bereit." });
+  renderAppVersion();
   registerServiceWorker();
 }
 
@@ -106,7 +123,15 @@ function bindEvents() {
     if (!files.length) {
       return;
     }
-    await addTracks(files);
+    const audioFiles = filterAudioFiles(files);
+    if (!audioFiles.length) {
+      updateStatus({ kind: "message", note: "Datei wird nicht unterstützt. Bitte Audio auswählen." });
+      return;
+    }
+    if (audioFiles.length < files.length) {
+      updateStatus({ kind: "message", note: "Nicht-Audiodateien wurden ignoriert." });
+    }
+    await addTracks(audioFiles);
   });
 
   elements.modeSelect.addEventListener("change", (event) => {
@@ -126,6 +151,7 @@ function bindEvents() {
   elements.playPauseButton.addEventListener("click", handlePlayPause);
   elements.stopButton.addEventListener("click", stopPlayback);
   elements.seekBackButton.addEventListener("click", () => player.seekBy(-5));
+  elements.previousSegmentButton.addEventListener("click", () => player.previousSegment());
   elements.seekForwardButton.addEventListener("click", () => player.seekBy(5));
   elements.nextSegmentButton.addEventListener("click", () => player.skipSegment());
 }
@@ -146,6 +172,24 @@ function bindNumberInput(element, key, options = {}) {
     state.settings[key] = numericValue;
     queueSettingsSave();
   });
+}
+
+function filterAudioFiles(files) {
+  return files.filter((file) => isSupportedAudioFile(file));
+}
+
+function isSupportedAudioFile(file) {
+  if (!file) {
+    return false;
+  }
+  if (file.type && file.type.startsWith("audio/")) {
+    return true;
+  }
+  const extension = file.name?.split(".").pop()?.toLowerCase();
+  if (!extension) {
+    return false;
+  }
+  return audioExtensions.has(extension);
 }
 
 function handlePlayPause() {
@@ -228,31 +272,22 @@ function renderTrackList() {
     listItem.className = "track-card";
     listItem.dataset.trackId = track.id;
 
-    const focusWrapper = document.createElement("label");
-    focusWrapper.className = "track-focus";
-    const radio = document.createElement("input");
-    radio.type = "radio";
-    radio.name = "focusTrack";
-    radio.value = track.id;
-    radio.checked = state.settings.selectedTrackId === track.id;
-    radio.addEventListener("change", () => {
-      state.settings.selectedTrackId = track.id;
-      queueSettingsSave();
-    });
-    const focusText = document.createElement("span");
-    focusText.textContent = "Fokus";
-    focusWrapper.append(radio, focusText);
-
     const meta = document.createElement("div");
     meta.className = "track-meta";
-    const title = document.createElement("p");
-    title.className = "track-name";
-    title.textContent = track.name;
+    const titleButton = document.createElement("button");
+    titleButton.type = "button";
+    titleButton.className = "track-name";
+    titleButton.textContent = track.name;
+    titleButton.setAttribute(
+      "aria-pressed",
+      state.settings.selectedTrackId === track.id ? "true" : "false"
+    );
+    titleButton.addEventListener("click", () => setFocusedTrack(track.id));
     const duration = document.createElement("span");
     duration.className = "track-duration";
     const formattedDuration = formatDuration(track.duration);
     duration.textContent = formattedDuration ? `Dauer: ${formattedDuration}` : "Dauer unbekannt";
-    meta.append(title, duration);
+    meta.append(titleButton, duration);
 
     const actions = document.createElement("div");
     actions.className = "track-actions";
@@ -276,9 +311,22 @@ function renderTrackList() {
 
     actions.append(upButton, downButton, deleteButton);
 
-    listItem.append(focusWrapper, meta, actions);
+    listItem.append(meta, actions);
     elements.trackList.appendChild(listItem);
   });
+  updateTrackHighlight();
+}
+
+function setFocusedTrack(trackId) {
+  if (!trackId || state.settings.selectedTrackId === trackId) {
+    return;
+  }
+  const exists = state.tracks.some((track) => track.id === trackId);
+  if (!exists) {
+    return;
+  }
+  state.settings.selectedTrackId = trackId;
+  queueSettingsSave();
   updateTrackHighlight();
 }
 
@@ -359,11 +407,14 @@ function updateButtons() {
   const isPaused = player.paused;
   const hasSeekableSegment = player.hasActiveSegment;
 
+  const showPlayIcon = !isPlaying || isPaused;
   elements.playPauseButton.disabled = !hasTracks && !isPlaying;
-  elements.playPauseButton.textContent = !isPlaying || isPaused ? "Play" : "Pause";
+  elements.playPauseButton.dataset.state = showPlayIcon ? "play" : "pause";
+  elements.playPauseButton.setAttribute("aria-label", showPlayIcon ? "Play" : "Pause");
   elements.stopButton.disabled = !isPlaying;
   elements.seekBackButton.disabled = !hasSeekableSegment;
   elements.seekForwardButton.disabled = !hasSeekableSegment;
+  elements.previousSegmentButton.disabled = !isPlaying;
   elements.nextSegmentButton.disabled = !isPlaying;
 }
 
@@ -498,8 +549,16 @@ function updateSegmentHighlight(start, end, duration) {
 
 function updateTrackHighlight() {
   const cards = elements.trackList.querySelectorAll(".track-card");
+  const selectedId = state.settings.selectedTrackId;
   cards.forEach((card) => {
-    card.classList.toggle("playing", card.dataset.trackId === state.currentTrackId);
+    const isPlaying = card.dataset.trackId === state.currentTrackId;
+    const isSelected = card.dataset.trackId === selectedId;
+    card.classList.toggle("playing", isPlaying);
+    card.classList.toggle("selected", isSelected);
+    const titleButton = card.querySelector(".track-name");
+    if (titleButton) {
+      titleButton.setAttribute("aria-pressed", String(isSelected));
+    }
   });
 }
 
@@ -536,7 +595,13 @@ function queueSettingsSave() {
 function registerServiceWorker() {
   if ("serviceWorker" in navigator) {
     navigator.serviceWorker
-      .register("/service-worker.js")
+      .register("/service-worker.js", { type: "module" })
       .catch((error) => console.warn("Service Worker Registrierung fehlgeschlagen:", error));
+  }
+}
+
+function renderAppVersion() {
+  if (elements.versionLabel) {
+    elements.versionLabel.textContent = APP_VERSION;
   }
 }
